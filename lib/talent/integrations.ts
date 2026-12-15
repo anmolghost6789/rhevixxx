@@ -7,9 +7,14 @@
 
 import { promises as fs } from 'node:fs'
 import { readFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
-const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), '.data')
+const DATA_DIR =
+  process.env.DATA_DIR ||
+  (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY
+    ? path.join(os.tmpdir(), 'rhevix-data')
+    : path.join(process.cwd(), '.data'))
 const FILE = path.join(DATA_DIR, 'integrations.json')
 
 export type GoogleIntegration = {

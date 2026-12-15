@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -7,7 +8,13 @@ import type { Store, TimelineEvent, User } from './types'
 // Local demo persistence. In production these functions are the seam to swap
 // for Supabase (see supabase/migrations/0001_init.sql). The shape of Store
 // matches the tables one-to-one.
-const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), '.data')
+// Serverless hosts (Vercel, AWS Lambda, Netlify) mount process.cwd() read-only,
+// so default to the writable temp directory when DATA_DIR is not set.
+const DATA_DIR =
+  process.env.DATA_DIR ||
+  (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY
+    ? path.join(os.tmpdir(), 'rhevix-data')
+    : path.join(process.cwd(), '.data'))
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads')
 const STORE_FILE = path.join(DATA_DIR, 'store.json')
 
@@ -36,8 +43,12 @@ export async function readStore(): Promise<Store> {
     cache = JSON.parse(await fs.readFile(STORE_FILE, 'utf8')) as Store
     cacheMtime = mtime
   } catch {
-    cache = await seedStore()
-    await writeStore(cache)
+    cache = seedStore()
+    try {
+      await writeStore(cache)
+    } catch (err) {
+      console.error('[store] Could not persist seeded store; using in-memory copy', err)
+    }
   }
   return cache!
 }
@@ -104,9 +115,7 @@ export const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'rhevix-demo'
  * HR posts real roles from /talent/hr/jobs. Change these accounts (or their
  * passwords via "Forgot password?") before launch.
  */
-async function seedStore(): Promise<Store> {
-  await fs.mkdir(UPLOAD_DIR, { recursive: true })
-
+function seedStore(): Store {
   const users: User[] = [
     { id: 'u-asha', name: 'Asha Kulkarni', email: 'hr@rhevix.com', role: 'hr', title: 'Talent Lead' },
     { id: 'u-maya', name: 'Maya Johnson', email: 'maya@rhevix.com', role: 'interviewer', title: 'Principal AI Engineer' },
