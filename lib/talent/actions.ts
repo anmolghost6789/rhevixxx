@@ -11,7 +11,7 @@ import {
   setSessionCookie,
 } from '@/lib/talent/auth'
 import { recordScreening } from '@/lib/talent/apply'
-import { appLink, queueEmail, rejected as rejectedEmail, selected as selectedEmail } from '@/lib/talent/email'
+import { appLink, candidatePortalLink, emailConfigured, queueEmail, rejected as rejectedEmail, selected as selectedEmail } from '@/lib/talent/email'
 import { hashPassword, verifyPassword } from '@/lib/talent/passwords'
 import { emitEvent } from '@/lib/talent/events'
 import { createInterviewEvent, filterFreeSlots, googleConfigured, recruitmentEmail, sendViaGmail } from '@/lib/talent/google'
@@ -49,14 +49,20 @@ export async function signIn(formData: FormData) {
   const passwordOk = user
     ? user.passwordHash
       ? verifyPassword(password, user.passwordHash)
-      : password === DEMO_PASSWORD
+      : Boolean(DEMO_PASSWORD) && password === DEMO_PASSWORD
     : false
 
   if (!user || !passwordOk) {
     redirect('/talent/login?error=1')
   }
 
-  await setSessionCookie({ userId: user.id, name: user.name, email: user.email, role: user.role })
+  await setSessionCookie({
+    userId: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    ver: user.sessionVersion ?? 0,
+  })
   redirect(user.role === 'hr' ? '/talent/hr' : '/talent/interviewer')
 }
 
@@ -108,9 +114,9 @@ If this was not you, ignore this email. Your password stays the same.`,
       message: `Password reset requested for ${user.email}.`,
     })
 
-    // Without an email provider the link has to be visible somewhere, or the
-    // flow cannot be tested. Only in that unconnected demo state.
-    if (!googleConfigured() && !process.env.RESEND_API_KEY) demoLink = link
+    // Without an email provider in local/preview environments, show the link so
+    // the flow can be tested. Never expose reset tokens in Vercel production.
+    if (!emailConfigured() && process.env.VERCEL_ENV !== 'production') demoLink = link
 
     await writeStore(store)
   }
@@ -136,6 +142,7 @@ export async function resetPassword(formData: FormData) {
   if (!user) redirect('/talent/reset-password?error=invalid')
 
   user.passwordHash = hashPassword(password)
+  user.sessionVersion = (user.sessionVersion ?? 0) + 1
   record.usedAt = new Date().toISOString()
   logEvent(store, {
     applicationId: 'settings',
@@ -155,10 +162,55 @@ export async function signOut() {
 
 export async function candidateLookup(formData: FormData) {
   const email = String(formData.get('email') || '').trim().toLowerCase()
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    redirect('/careers/portal?sent=1')
+  }
+
   const store = await readStore()
   const hasApplication = store.applications.some((a) => a.email.toLowerCase() === email)
-  if (!hasApplication) redirect('/careers/portal?error=1')
-  await setCandidateCookie(email)
+  let demoLink: string | null = null
+
+  if (hasApplication) {
+    const token = randomBytes(32).toString('hex')
+    const now = new Date()
+    const expiresAt = new Date(now.getTime() + 30 * 60_000)
+    store.candidateTokens = (store.candidateTokens || []).filter((t) => {
+      if (t.email.toLowerCase() === email && !t.usedAt) return false
+      return new Date(t.expiresAt).getTime() > now.getTime()
+    })
+    store.candidateTokens.push({
+      token,
+      email,
+      createdAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      usedAt: null,
+    })
+
+    const link = appLink(`/careers/portal?token=${token}`)
+    await queueEmail(store, candidatePortalLink(email, link))
+
+    if (!emailConfigured() && process.env.VERCEL_ENV !== 'production') {
+      demoLink = link
+    }
+
+    await writeStore(store)
+  }
+
+  redirect(`/careers/portal?sent=1${demoLink ? `&link=${encodeURIComponent(demoLink)}` : ''}`)
+}
+
+export async function verifyCandidateToken(formData: FormData) {
+  const token = String(formData.get('token') || '').trim()
+  if (!token) redirect('/careers/portal?error=token')
+
+  const store = await readStore()
+  const record = (store.candidateTokens || []).find((t) => t.token === token)
+  if (!record || record.usedAt) redirect('/careers/portal?error=token')
+  if (new Date(record.expiresAt).getTime() < Date.now()) redirect('/careers/portal?error=token')
+
+  record.usedAt = new Date().toISOString()
+  await writeStore(store)
+  await setCandidateCookie(record.email)
   redirect('/careers/portal')
 }
 
@@ -424,7 +476,13 @@ export async function setJobStatus(jobId: string, formData: FormData) {
 }
 
 export async function forceSignOutAll() {
-  await requireHr()
+  const session = await requireHr()
+  const store = await readStore()
+  const user = store.users.find((u) => u.id === session.userId)
+  if (user) {
+    user.sessionVersion = (user.sessionVersion ?? 0) + 1
+    await writeStore(store)
+  }
   await clearSessionCookie()
   redirect('/talent/login')
 }
@@ -458,13 +516,14 @@ export async function sendTestEmail(formData: FormData) {
   if (!to || !to.includes('@')) redirect('/talent/secret?notice=bad-address')
   if (!googleConfigured()) redirect('/talent/secret?notice=not-configured')
 
+  const escape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   const sent = await sendViaGmail({
     to,
     subject: 'Test email from Rhevix Talent',
     html: `<div style="font-family:Inter,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#001030">
 <p style="margin:0 0 12px">This is a test from Rhevix Talent.</p>
-<p style="margin:0 0 12px">The recruitment mailbox <strong>${recruitmentEmail()}</strong> can send email through the Gmail API.</p>
-<p style="margin:0;font-size:12px;color:#5D6B85">Sent by ${session.name} from the credentials page.</p>
+<p style="margin:0 0 12px">The recruitment mailbox <strong>${escape(recruitmentEmail())}</strong> can send email through the Gmail API.</p>
+<p style="margin:0;font-size:12px;color:#5D6B85">Sent by ${escape(session.name)} from the credentials page.</p>
 </div>`,
   })
 

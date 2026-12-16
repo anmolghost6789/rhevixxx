@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Mail } from 'lucide-react'
 
+import { emailConfigured } from '@/lib/talent/email'
 import { requestPasswordReset } from '@/lib/talent/actions'
 import { AuthShell } from '@/components/talent/auth-shell'
 import { SubmitButton } from '@/components/talent/submit-button'
@@ -12,7 +13,22 @@ export const dynamic = 'force-dynamic'
 export default async function ForgotPasswordPage(props: { searchParams: Promise<{ sent?: string; error?: string; link?: string }> }) {
   const searchParams = await props.searchParams
   const sent = searchParams.sent === '1'
-  const demoLink = searchParams.link
+  const rawLink = searchParams.link
+  const safeLink =
+    rawLink &&
+    !emailConfigured() &&
+    process.env.VERCEL_ENV !== 'production' &&
+    (rawLink.startsWith('/talent/reset-password?') || rawLink.includes('/talent/reset-password?'))
+      ? (() => {
+          try {
+            const parsed = new URL(rawLink, 'http://localhost:3000')
+            return parsed.pathname === '/talent/reset-password' ? `${parsed.pathname}${parsed.search}` : undefined
+          } catch {
+            return undefined
+          }
+        })()
+      : undefined
+  const demoLink = safeLink
 
   return (
     <AuthShell>

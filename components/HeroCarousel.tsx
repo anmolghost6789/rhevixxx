@@ -1,19 +1,27 @@
 "use client";
 import Link from "@/components/SmartLink";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { heroSlides } from "@/content/home";
 import { SilkArt } from "./SilkArt";
 import { ArrowLeft, ArrowRight, Pause, Play } from "./Icons";
 
 const SLIDE_MS = 7000;
 
+const subscribeReducedMotion = (cb: () => void) => {
+  const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+const getReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 export function HeroCarousel() {
   const [cur, setCur] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const reducedMotion = useSyncExternalStore(subscribeReducedMotion, getReducedMotion, () => false);
+  const [manualPaused, setManualPaused] = useState<boolean | null>(null);
+  const paused = manualPaused ?? reducedMotion;
   const bar = useRef<(HTMLElement | null)[]>([]);
   const start = useRef(0), elapsed = useRef(0);
 
-  useEffect(() => { if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPaused(true); }, []);
   const go = useCallback((i: number) => {
     const n = (i + heroSlides.length) % heroSlides.length;
     setCur(n); start.current = performance.now(); elapsed.current = 0;
@@ -53,7 +61,7 @@ export function HeroCarousel() {
       </div>
       <div className="banner-controls">
         <div className="wrap">
-          <button className="btn btn-icon pause" type="button" onClick={() => setPaused(!paused)} aria-label={paused ? "Play slideshow" : "Pause slideshow"}>
+          <button className="btn btn-icon pause" type="button" onClick={() => setManualPaused(!paused)} aria-label={paused ? "Play slideshow" : "Pause slideshow"}>
             {paused ? <Play /> : <Pause />}
           </button>
           <div className="dots" role="tablist" aria-label="Choose slide">

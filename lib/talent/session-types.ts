@@ -5,6 +5,8 @@ export type Session = {
   name: string
   email: string
   role: Role
+  ver?: number
+  exp?: number
 }
 
 export const SESSION_COOKIE = 'rhevix_session'

@@ -1,16 +1,11 @@
-import { createHmac } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { NextResponse } from 'next/server'
 
-import { getStaffSession } from '@/lib/talent/auth'
+import { encodeSignedValue, getStaffSession } from '@/lib/talent/auth'
 import { googleAuthUrl } from '@/lib/talent/google'
 import { readIntegrationSync } from '@/lib/talent/integrations'
 
 export const dynamic = 'force-dynamic'
-
-function signState(value: string) {
-  const secret = process.env.SESSION_SECRET || 'rhevix-demo-session-secret'
-  return createHmac('sha256', secret).update(value).digest('base64url')
-}
 
 export async function GET(request: Request) {
   const base = requestOrigin(request)
@@ -24,18 +19,21 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL('/talent/secret?notice=missing-credentials', base))
   }
 
-  const state = Buffer.from(
-    JSON.stringify({ by: session.userId, at: Date.now(), nonce: Math.random().toString(36).slice(2) }),
-  ).toString('base64url')
+  const state = encodeSignedValue({
+    by: session.userId,
+    at: Date.now(),
+    nonce: randomBytes(16).toString('base64url'),
+  })
 
-  const url = googleAuthUrl(requestOrigin(request), `${state}.${signState(state)}`)
-  return NextResponse.redirect(url)
+  return NextResponse.redirect(googleAuthUrl(base, state))
 }
 
-/** Public origin, from the proxy headers on Vercel or the request URL locally. */
+/** Public origin, preferring the configured site URL in production. */
 function requestOrigin(request: Request) {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL)?.trim().replace(/\/$/, '')
+  if (configured && process.env.VERCEL_ENV === 'production') return configured
   const forwardedHost = request.headers.get('x-forwarded-host')
   const forwardedProto = request.headers.get('x-forwarded-proto')
   if (forwardedHost) return `${forwardedProto || 'https'}://${forwardedHost}`
-  return new URL(request.url).origin
+  return configured || new URL(request.url).origin
 }

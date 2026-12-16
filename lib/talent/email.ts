@@ -5,7 +5,7 @@ import { googleConfigured, sendViaGmail } from './google'
 
 import type { Application, EmailRecord, InterviewRecord, Job, Store, User } from './types'
 import { stageName } from './types'
-import { formatDateTime } from './utils'
+import { formatDateTime, reference } from './utils'
 
 // Links in emails point at this site. NEXT_PUBLIC_APP_URL can override it.
 export const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000').replace(/\/$/, '')
@@ -83,6 +83,27 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+export function emailConfigured() {
+  return Boolean(googleConfigured() || process.env.RESEND_API_KEY)
+}
+
+export function candidatePortalLink(email: string, link: string) {
+  return {
+    to: email,
+    kind: 'portal_link',
+    subject: 'Sign in to your Rhevix candidate portal',
+    body: `Hi,
+
+Someone requested access to view the Rhevix application status for ${email}.
+
+Open your candidate portal here: ${link}
+
+This link works once and expires in 30 minutes.
+
+If this was not you, you can ignore this email.`,
+  }
+}
+
 export function applicationReceived(app: Application, job: Job) {
   return {
     to: app.email,
@@ -93,7 +114,7 @@ export function applicationReceived(app: Application, job: Job) {
 
 Thank you for applying for ${job.title} at Rhevix. Your application is in.
 
-Reference: ${app.id.toUpperCase()}
+Reference: ${reference(app.id)}
 Current stage: ${stageName(1)} (Stage 1 of 4)
 
 The team reviews every application. You do not need to do anything now. If you are shortlisted, our hiring team will schedule your interview and email you the date, time and meeting invite.

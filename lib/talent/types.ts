@@ -8,6 +8,8 @@ export type User = {
   title: string
   /** `salt:hash` from scrypt. Missing means the demo password still works. */
   passwordHash?: string
+  /** Incremented on password reset / sign-out-all to invalidate older cookies. */
+  sessionVersion?: number
 }
 
 export type StageNumber = 1 | 2 | 3 | 4
@@ -174,6 +176,14 @@ export type PasswordResetToken = {
   usedAt?: string | null
 }
 
+export type CandidateAccessToken = {
+  token: string
+  email: string
+  createdAt: string
+  expiresAt: string
+  usedAt?: string | null
+}
+
 export type Store = {
   users: User[]
   jobs: Job[]
@@ -183,6 +193,7 @@ export type Store = {
   emails: EmailRecord[]
   workflowEvents?: WorkflowEvent[]
   resetTokens?: PasswordResetToken[]
+  candidateTokens?: CandidateAccessToken[]
 }
 
 export const STAGES: { n: StageNumber; key: string; name: string; short: string; focus: string }[] = [

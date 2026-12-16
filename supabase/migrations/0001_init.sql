@@ -1,27 +1,29 @@
 -- Rhevix Talent — production schema for Supabase (PostgreSQL).
--- The demo app runs on a local file store with the same shape. Apply this
--- migration, then point the data layer at the Supabase client.
-
-create extension if not exists "pgcrypto";
+-- Matches lib/talent/types.ts and lib/talent/store.ts one-to-one using text IDs
+-- so both local demo records and server-generated IDs work without translation.
+-- All reads/writes go through the server using SUPABASE_SERVICE_ROLE_KEY.
+-- RLS is enabled with deny-by-default for anon/authenticated clients.
 
 create type staff_role as enum ('hr', 'interviewer');
 create type job_status as enum ('draft', 'published', 'closed');
 create type application_status as enum ('active', 'hold', 'rejected', 'selected');
 create type interview_status as enum ('awaiting_slots', 'awaiting_candidate', 'scheduled', 'completed', 'skipped', 'cancelled');
 create type feedback_decision as enum ('pass', 'fail', 'hold');
-create type event_kind as enum ('apply', 'stage', 'status', 'interview', 'feedback', 'email', 'note', 'job');
+create type event_kind as enum ('apply', 'stage', 'status', 'interview', 'feedback', 'email', 'note', 'job', 'screening');
 
 create table profiles (
-  id uuid primary key references auth.users (id) on delete cascade,
+  id text primary key,
   full_name text not null,
   email text not null unique,
   role staff_role not null default 'interviewer',
   title text,
+  password_hash text,
+  session_version integer not null default 0,
   created_at timestamptz not null default now()
 );
 
 create table jobs (
-  id uuid primary key default gen_random_uuid(),
+  id text primary key,
   title text not null,
   team text not null default 'General',
   location text not null,
@@ -33,15 +35,13 @@ create table jobs (
   requirements text[] not null default '{}',
   status job_status not null default 'draft',
   stage_interviewers jsonb not null default '{}'::jsonb,
-  created_by uuid references profiles (id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 create table applications (
-  id uuid primary key default gen_random_uuid(),
-  job_id uuid not null references jobs (id) on delete cascade,
-  candidate_id uuid references auth.users (id) on delete set null,
+  id text primary key,
+  job_id text not null references jobs (id) on delete cascade,
   name text not null,
   email text not null,
   phone text not null,
@@ -53,6 +53,8 @@ create table applications (
   resume_name text,
   stage smallint not null default 1 check (stage between 1 and 4),
   status application_status not null default 'active',
+  screening jsonb,
+  profile jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -60,24 +62,25 @@ create index applications_job_idx on applications (job_id, stage);
 create index applications_email_idx on applications (lower(email));
 
 create table interviews (
-  id uuid primary key default gen_random_uuid(),
-  application_id uuid not null references applications (id) on delete cascade,
+  id text primary key,
+  application_id text not null references applications (id) on delete cascade,
   stage smallint not null check (stage between 1 and 4),
-  interviewer_id uuid not null references profiles (id),
+  interviewer_id text not null references profiles (id),
   status interview_status not null default 'awaiting_slots',
   slots timestamptz[] not null default '{}',
   scheduled_for timestamptz,
+  duration_minutes smallint not null default 45,
   calendar_event_id text,
   reminder_sent_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 create index interviews_interviewer_idx on interviews (interviewer_id, status);
+create index interviews_application_idx on interviews (application_id, stage);
 
 create table feedback (
-  id uuid primary key default gen_random_uuid(),
-  interview_id uuid not null unique references interviews (id) on delete cascade,
-  interviewer_id uuid not null references profiles (id),
+  interview_id text primary key references interviews (id) on delete cascade,
+  interviewer_id text not null references profiles (id),
   decision feedback_decision not null,
   rating smallint not null check (rating between 1 and 5),
   strengths text,
@@ -86,9 +89,11 @@ create table feedback (
   created_at timestamptz not null default now()
 );
 
+-- Audit log: application_id holds an application ID, "job:<id>", or "settings",
+-- so intentionally no foreign key constraint.
 create table timeline_events (
-  id uuid primary key default gen_random_uuid(),
-  application_id uuid not null references applications (id) on delete cascade,
+  id text primary key,
+  application_id text not null,
   actor text not null,
   kind event_kind not null,
   message text not null,
@@ -97,21 +102,17 @@ create table timeline_events (
 create index timeline_application_idx on timeline_events (application_id, created_at desc);
 
 create table workflow_events (
-  id uuid primary key default gen_random_uuid(),
-  application_id uuid not null references applications (id) on delete cascade,
+  id text primary key,
+  application_id text not null,
   name text not null,
   detail text not null default '',
   created_at timestamptz not null default now()
 );
 create index workflow_events_app_idx on workflow_events (application_id, created_at desc);
 
-alter table workflow_events enable row level security;
-create policy "workflow events hr read" on workflow_events for select using (is_hr());
-create policy "workflow events hr write" on workflow_events for insert with check (is_hr());
-
 create table email_outbox (
-  id uuid primary key default gen_random_uuid(),
-  application_id uuid references applications (id) on delete set null,
+  id text primary key,
+  application_id text references applications (id) on delete set null,
   to_email text not null,
   subject text not null,
   body text not null,
@@ -121,7 +122,26 @@ create table email_outbox (
   created_at timestamptz not null default now()
 );
 
--- Keep updated_at honest.
+create table password_reset_tokens (
+  token text primary key,
+  user_id text not null references profiles (id) on delete cascade,
+  email text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index password_reset_user_idx on password_reset_tokens (user_id);
+
+create table candidate_access_tokens (
+  token text primary key,
+  email text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+create index candidate_access_email_idx on candidate_access_tokens (lower(email));
+
+-- Keep updated_at current.
 create or replace function touch_updated_at() returns trigger language plpgsql as $$
 begin
   new.updated_at = now();
@@ -133,71 +153,22 @@ create trigger jobs_touch before update on jobs for each row execute function to
 create trigger applications_touch before update on applications for each row execute function touch_updated_at();
 create trigger interviews_touch before update on interviews for each row execute function touch_updated_at();
 
--- ---------------------------------------------------------------- RLS ----
+-- Enable RLS everywhere (deny-by-default for anon/authenticated).
+-- Server routes use SUPABASE_SERVICE_ROLE_KEY, which bypasses RLS.
 alter table profiles enable row level security;
 alter table jobs enable row level security;
 alter table applications enable row level security;
 alter table interviews enable row level security;
 alter table feedback enable row level security;
 alter table timeline_events enable row level security;
+alter table workflow_events enable row level security;
 alter table email_outbox enable row level security;
+alter table password_reset_tokens enable row level security;
+alter table candidate_access_tokens enable row level security;
 
-create or replace function is_hr() returns boolean language sql stable security definer as $$
-  select exists (select 1 from profiles p where p.id = auth.uid() and p.role = 'hr');
-$$;
+-- Optional read-only policy for published jobs if ever queried client-side.
+create policy "jobs public read published" on jobs for select using (status = 'published');
 
-create or replace function is_assigned(target_application uuid) returns boolean language sql stable security definer as $$
-  select exists (
-    select 1 from interviews i
-    where i.application_id = target_application and i.interviewer_id = auth.uid()
-  );
-$$;
-
-create policy "profiles read own" on profiles for select using (id = auth.uid() or is_hr());
-create policy "profiles hr manage" on profiles for all using (is_hr()) with check (is_hr());
-
-create policy "jobs public read published" on jobs for select using (status = 'published' or is_hr());
-create policy "jobs hr write" on jobs for all using (is_hr()) with check (is_hr());
-
-create policy "applications candidate read own" on applications for select
-  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) or is_hr() or is_assigned(id));
-create policy "applications public insert" on applications for insert with check (true);
-create policy "applications hr update" on applications for update using (is_hr()) with check (is_hr());
-
-create policy "interviews hr read" on interviews for select using (is_hr() or interviewer_id = auth.uid() or is_assigned(application_id));
-create policy "interviews interviewer update" on interviews for update
-  using (interviewer_id = auth.uid() or is_hr()) with check (interviewer_id = auth.uid() or is_hr());
-create policy "interviews hr insert" on interviews for insert with check (is_hr());
-
-create policy "feedback read" on feedback for select using (is_hr() or interviewer_id = auth.uid());
-create policy "feedback interviewer insert" on feedback for insert with check (interviewer_id = auth.uid() or is_hr());
-
-create policy "timeline read" on timeline_events for select using (is_hr() or is_assigned(application_id) or exists (
-  select 1 from applications a where a.id = application_id and lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
-));
-create policy "timeline hr insert" on timeline_events for insert with check (is_hr());
-
-create policy "outbox hr read" on email_outbox for select using (is_hr());
-
--- Private resume bucket. Files are named <application_id>/<filename>.
+-- Private resume storage bucket (server uploads and downloads via service role).
 insert into storage.buckets (id, name, public) values ('resumes', 'resumes', false)
 on conflict (id) do nothing;
-
-create policy "resume upload on apply" on storage.objects for insert to anon, authenticated
-  with check (bucket_id = 'resumes');
-
-create policy "resume read by owners" on storage.objects for select to authenticated
-  using (
-    bucket_id = 'resumes'
-    and (is_hr() or is_assigned((split_part(name, '/', 1))::uuid))
-  );
-
-create policy "resume candidate read" on storage.objects for select to authenticated
-  using (
-    bucket_id = 'resumes'
-    and exists (
-      select 1 from applications a
-      where a.id::text = split_part(name, '/', 1)
-        and lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
-    )
-  );

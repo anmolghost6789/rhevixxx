@@ -10,6 +10,24 @@ import type { Application, Job, Store } from './types'
 export const MAX_RESUME_BYTES = 4 * 1024 * 1024
 export const RESUME_PATTERN = /\.(pdf|docx?|rtf)$/i
 
+function matchesResumeSignature(bytes: Uint8Array, fileName: string): boolean {
+  if (bytes.length < 4) return false
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
+  if (ext === 'pdf') {
+    return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 // %PDF
+  }
+  if (ext === 'docx') {
+    return bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07) // PK zip
+  }
+  if (ext === 'doc') {
+    return bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0 // OLE compound doc
+  }
+  if (ext === 'rtf') {
+    return bytes[0] === 0x7b && bytes[1] === 0x5c && bytes[2] === 0x72 && bytes[3] === 0x74 // {\rt
+  }
+  return false
+}
+
 const years = z.string().trim().regex(/^\d{1,2}(\.\d)?$/)
 const optional = (max: number) => z.string().trim().max(max).optional().default('')
 
@@ -100,6 +118,8 @@ export async function submitApplication(jobId: string, formData: FormData, sourc
   if (!file || typeof file === 'string' || file.size === 0) return { ok: false, error: 'resume' }
   if (file.size > MAX_RESUME_BYTES) return { ok: false, error: 'size' }
   if (!RESUME_PATTERN.test(file.name)) return { ok: false, error: 'type' }
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+  if (!matchesResumeSignature(head, file.name)) return { ok: false, error: 'type' }
 
   const email = parsed.data.email.toLowerCase()
   const duplicate = store.applications.find(

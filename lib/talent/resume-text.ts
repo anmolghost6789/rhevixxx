@@ -15,9 +15,13 @@ export async function extractResumeText(filePath: string): Promise<string> {
   } catch {
     return ''
   }
+  return extractResumeTextFromBuffer(buffer, filePath)
+}
+
+export function extractResumeTextFromBuffer(buffer: Buffer, fileName: string): string {
   if (buffer.length === 0 || buffer.length > MAX_BYTES) return ''
 
-  const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
   let text = ''
   if (ext === 'pdf') text = pdfText(buffer)
   else if (ext === 'docx') text = docxText(buffer)

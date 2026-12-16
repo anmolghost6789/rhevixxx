@@ -11,7 +11,7 @@ type Status = { msg: string; error?: boolean; portal?: string | null } | null;
 const fmtSize = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 
 /** Detailed application for one role. Posts to /api/careers/[id]/apply, which adds it to the hiring pipeline. */
-export function ApplyForm({ jobId, jobTitle, portal }: { jobId: string; jobTitle: string; portal: string | null }) {
+export function ApplyForm({ jobId, jobTitle, portal, emailReady = true }: { jobId: string; jobTitle: string; portal: string | null; emailReady?: boolean }) {
   const [status, setStatus] = useState<Status>(null);
   const [sending, setSending] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -56,7 +56,7 @@ export function ApplyForm({ jobId, jobTitle, portal }: { jobId: string; jobTitle
       <div className="card form-success" role="status">
         <span className="ico"><CheckCircle /></span>
         <h2 className="h3">Application received.</h2>
-        <p className="body-lg">Thank you for applying for {jobTitle}. A confirmation email is on its way to <b>{done.email}</b>.</p>
+        <p className="body-lg">Thank you for applying for {jobTitle}. {emailReady ? <>A confirmation email is on its way to <b>{done.email}</b>.</> : <>Your application for <b>{done.email}</b> has been saved.</>}</p>
         <p className="body">Next, the hiring team reviews your profile. If you are shortlisted, we schedule your first interview and email you the date, time and calendar invite.</p>
         <div className="btn-row">
           {done.portal && <Link className="btn btn-brand btn-md" href={done.portal}>Open candidate portal <ArrowRight className="arr" /></Link>}
@@ -113,7 +113,7 @@ export function ApplyForm({ jobId, jobTitle, portal }: { jobId: string; jobTitle
             <small>PDF, DOC, DOCX or RTF, up to 4 MB</small>
           </span>
         </label>
-        <input ref={fileInput} id="ap-resume" name="resume" type="file" accept={ACCEPT} required className="sr-only" aria-labelledby="ap-resume-label"
+        <input ref={fileInput} id="ap-resume" name="resume" type="file" accept={ACCEPT} aria-required="true" className="sr-only" aria-labelledby="ap-resume-label"
           onChange={(e) => pick(e.target.files?.[0] ?? null)} />
       </div>
 

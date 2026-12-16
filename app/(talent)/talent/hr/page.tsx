@@ -151,7 +151,6 @@ export default async function HrOverview() {
           <ul className="mt-3 divide-y divide-line">
             {upcoming.slice(0, 4).map((interview) => {
               const app = store.applications.find((a) => a.id === interview.applicationId)!
-              const job = store.jobs.find((j) => j.id === app.jobId)
               const interviewer = store.users.find((u) => u.id === interview.interviewerId)
               return (
                 <li key={interview.id} className="flex items-center justify-between gap-3 py-2.5">

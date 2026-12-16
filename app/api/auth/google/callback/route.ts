@@ -1,24 +1,15 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 
-import { getStaffSession } from '@/lib/talent/auth'
+import { getStaffSession, verifySignedValue } from '@/lib/talent/auth'
 import { exchangeCode, googleRedirectUri, mailboxForToken } from '@/lib/talent/google'
 import { saveIntegration } from '@/lib/talent/integrations'
 
 export const dynamic = 'force-dynamic'
 
 function verifyState(raw: string | null) {
-  if (!raw) return null
-  const [payload, signature] = raw.split('.')
-  if (!payload || !signature) return null
-  const secret = process.env.SESSION_SECRET || 'rhevix-demo-session-secret'
-  const expected = createHmac('sha256', secret).update(payload).digest('base64url')
-  const a = Buffer.from(signature)
-  const b = Buffer.from(expected)
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
   try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { at?: number }
-    if (!data.at || Date.now() - data.at > 30 * 60_000) return null
+    const data = verifySignedValue<{ at?: number }>(raw)
+    if (!data?.at || Date.now() - data.at > 30 * 60_000) return null
     return data
   } catch {
     return null
@@ -26,10 +17,12 @@ function verifyState(raw: string | null) {
 }
 
 function origin(request: Request) {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL)?.trim().replace(/\/$/, '')
+  if (configured && process.env.VERCEL_ENV === 'production') return configured
   const forwardedHost = request.headers.get('x-forwarded-host')
   const forwardedProto = request.headers.get('x-forwarded-proto')
   if (forwardedHost) return `${forwardedProto || 'https'}://${forwardedHost}`
-  return new URL(request.url).origin
+  return configured || new URL(request.url).origin
 }
 
 export async function GET(request: Request) {
@@ -55,7 +48,7 @@ export async function GET(request: Request) {
   const code = url.searchParams.get('code')
   if (!code) return settings('connect-failed', 'Google did not return a code.')
 
-  const redirectUri = googleRedirectUri(origin(request))
+  const redirectUri = googleRedirectUri(base)
   const result = await exchangeCode(code, redirectUri)
   if (!result.ok) return settings('connect-failed', result.error)
 

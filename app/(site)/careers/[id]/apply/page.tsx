@@ -5,6 +5,7 @@ import { site } from "@/content/site";
 import { ApplyForm } from "@/components/careers/ApplyForm";
 import { MapPin } from "@/components/Icons";
 import { getJob, portalUrl } from "@/lib/talent/careers";
+import { emailConfigured } from "@/lib/talent/email";
 
 // Roles change whenever HR publishes or closes one in /talent/hr.
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ export default async function ApplyPage({ params }: Props) {
 
       <section className="section-sm surface">
         <div className="wrap job-layout">
-          <ApplyForm jobId={job.id} jobTitle={job.title} portal={portal} />
+          <ApplyForm jobId={job.id} jobTitle={job.title} portal={portal} emailReady={emailConfigured()} />
           <aside className="job-aside">
             <div className="card aside-card">
               <h2>What happens next</h2>

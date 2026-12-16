@@ -9,10 +9,8 @@
 // Without CV_SCREENING_API_KEY nothing is sent and the application records that
 // screening is off, so HR reads the resume as before.
 
-import path from 'node:path'
-
-import { extractResumeText } from './resume-text'
-import { UPLOAD_DIR } from './store'
+import { extractResumeTextFromBuffer } from './resume-text'
+import { readUpload } from './store'
 import type { Application, CvScreening, CvScreeningBand, Job } from './types'
 
 const DEFAULTS = {
@@ -92,7 +90,8 @@ export async function screenResume({ app, job, by }: ScreenInput): Promise<CvScr
     return { ...base, status: 'no_text', reason: 'No resume file is attached, so there was nothing to score.' }
   }
 
-  const raw = await extractResumeText(path.join(UPLOAD_DIR, app.resumeFile))
+  const buffer = await readUpload(app.resumeFile)
+  const raw = buffer ? extractResumeTextFromBuffer(buffer, app.resumeFile) : ''
   const text = raw.slice(0, config.maxChars).trim()
   if (text.length < 40) {
     return {

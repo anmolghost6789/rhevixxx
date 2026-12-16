@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
-import { ArrowLeft, ArrowUpRight, CalendarClock, CheckCircle2, FileText, Video } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarClock, FileText, Video } from 'lucide-react'
 
 import { submitFeedback } from '@/lib/talent/actions'
 import { InterviewBadge } from '@/components/talent/status-badge'

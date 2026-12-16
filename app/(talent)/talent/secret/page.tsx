@@ -41,6 +41,7 @@ const DEMO = [
   { email: 'hr@rhevix.com', name: 'Asha Kulkarni', role: 'HR dashboard' },
   { email: 'maya@rhevix.com', name: 'Maya Johnson', role: 'Interviewer · AI Labs' },
   { email: 'ravi@rhevix.com', name: 'Ravi Menon', role: 'Interviewer · Engineering' },
+  { email: 'lea@rhevix.com', name: 'Lea Fontaine', role: 'Interviewer · Consulting' },
 ]
 
 type Params = { [key: string]: string | string[] | undefined }
@@ -180,7 +181,7 @@ export default async function SecretPage(props: { searchParams: Promise<Params> 
             ))}
           </ul>
           <p className="mt-4 border-t border-line pt-4 text-[12.5px] leading-relaxed text-muted">
-            Candidate demo on the portal: <span className="font-medium text-navy-800">yusuf.adebayo@example.com</span>.
+            The database starts with no sample candidates. Submit a role application on <Link href="/careers" className="font-medium text-brand hover:underline">/careers</Link> to test the candidate portal.
           </p>
         </section>
 

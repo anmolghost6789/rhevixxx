@@ -9,12 +9,17 @@ import { SilkArt } from "./SilkArt";
 
 export function Header() {
   const pathname = usePathname();
+  const [prevPath, setPrevPath] = useState(pathname);
   const [open, setOpen] = useState<number | null>(null);
   const [mobile, setMobile] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => { setOpen(null); setMobile(false); }, [pathname]);
+  if (prevPath !== pathname) {
+    setPrevPath(pathname);
+    setOpen(null);
+    setMobile(false);
+  }
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(null); setMobile(false); } };
